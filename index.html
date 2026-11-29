@@ -39,6 +39,16 @@
     .grid{grid-template-columns:repeat(2,1fr)}
     #bench header h2{font-size:22px}
   }
+  #mp{margin-top:18px;display:flex;flex-direction:column;align-items:center;gap:10px}
+  #mpBtn,#copyBtn,#waBtn{font:inherit;font-weight:700;font-size:18px;border:0;border-radius:12px;padding:10px 20px;cursor:pointer;text-decoration:none}
+  #mpBtn{background:#8fe9ff;color:var(--ink);box-shadow:0 4px 0 #3a8fa8}
+  #invite{display:flex;flex-direction:column;gap:8px;align-items:center;font-size:16px}
+  #invite[hidden]{display:none}
+  #invLink{font:inherit;font-size:15px;width:min(420px,80vw);padding:8px;border-radius:8px;border:2px solid var(--gold);background:#0d1230;color:#fff;text-align:center}
+  #invite .row{display:flex;gap:8px}
+  #copyBtn{background:var(--gold);color:var(--ink)} #waBtn{background:#25d366;color:#fff}
+  #net{top:76px;right:18px;padding:6px 14px;font-size:16px;display:none}
+  @media (max-width:760px), (max-height:500px){ #net{top:calc(50px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));font-size:13px;padding:4px 10px} }
   .pc-only{} body.touch .pc-only{display:none} .m-only{display:none} body.touch .m-only{display:block}
   .hud{position:fixed;pointer-events:none;z-index:5}
   .card{background:var(--panel);border:2px solid var(--line);border-radius:14px;box-shadow:0 6px 0 rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.08)}
@@ -97,11 +107,13 @@
   .btn.ok{background:#7fe0a0;box-shadow:0 3px 0 #3f8f5c}
   .close{pointer-events:auto;cursor:pointer;font:inherit;font-size:16px;background:rgba(255,255,255,.1);color:#fff;border:0;border-radius:10px;padding:8px 14px;margin-left:14px}
 </style>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
 </head>
 <body>
 <div id="sack" class="hud card"><svg width="30" height="30" viewBox="0 0 30 30"><polygon points="6,10 13,4 23,6 27,15 22,25 11,26 4,19" fill="#d7dcea" stroke="#f3b64e" stroke-width="2"/><polyline points="13,4 14,14 27,15 M14,14 11,26" fill="none" stroke="#f3b64e" stroke-width="1.5"/></svg><span id="sackTxt">0/20</span><div class="bar"><i id="sackBar"></i></div></div>
 <div id="money" class="hud card"><span>✦</span><span id="moneyTxt">0</span><span class="gain" id="gain">+0</span></div>
+<div id="net" class="hud card">👥 1</div>
 <div id="eaten" class="hud card"><b id="eatenTxt">🌕 0.0% eaten</b><div class="bar"><i id="eatenBar"></i></div></div>
 <div id="hint" class="hud"></div>
 <div id="cross" class="hud"></div>
@@ -135,6 +147,9 @@
     <li><span class="key">Q</span></li><li>ικανότητα (όταν την αγοράσεις)</li>
   </ul>
   <div class="go" id="goTxt">Κάνε κλικ για να παίξεις</div>
+  <div id="mp"><button id="mpBtn">👥 Παίξε με φίλο</button>
+    <div id="invite" hidden><span id="invTxt">Στείλε αυτόν τον σύνδεσμο στον φίλο σου:</span><input id="invLink" readonly>
+      <div class="row"><button id="copyBtn">Αντιγραφή</button><a id="waBtn" target="_blank" rel="noopener">WhatsApp</a></div></div></div>
 </div></div>
 
 <script type="module">
@@ -402,7 +417,7 @@ let holo;
 }
 
 // ---------------- the moon rock (breakable mass) ----------------
-const MC = new THREE.Vector3(0, 0, -30), R = TOUCH ? 14 : 17, SP = 2.6;
+const MC = new THREE.Vector3(0, 0, -30), R = 15, SP = 2.6;
 const variants = [];
 for (let i=0;i<7;i++){
   const g = new THREE.DodecahedronGeometry(SP*.62, 0), p = g.attributes.position, mp = new Map();
@@ -418,9 +433,12 @@ const edgeMat = new THREE.LineBasicMaterial({color:0xffbf4d, toneMapped:false});
 const edgeHot = new THREE.LineBasicMaterial({color:0xffffff, toneMapped:false});
 const pieces = [];
 let totalPieces = 0, removed = 0, chunkNo = 1;
+function mulberry32(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const idMap = new Map(), goneIds = new Set();
 function buildChunk(){
   for (const p of pieces) scene.remove(p);
-  pieces.length = 0; removed = 0;
+  pieces.length = 0; removed = 0; idMap.clear(); goneIds.clear();
+  const rng = mulberry32(chunkNo*9973 + 7), sr = (a,b) => a + rng()*(b-a); let nid = 0;
   let yi = 0;
   for (let y = SP*.45; y <= R; y += SP*.86, yi++){
     for (let x = -R; x <= R; x += SP) for (let z = -R; z <= R; z += SP){
@@ -428,19 +446,20 @@ function buildChunk(){
       const d = Math.hypot(px/R, y/(R*.8), pz/R);
       if (d > 1) continue;
       const type = d < .42 ? 'crystal' : d < .72 ? 'dense' : 'rock';
-      const v = variants[Math.floor(Math.random()*variants.length)];
+      const v = variants[Math.floor(rng()*variants.length)];
       let color, mat;
       if (type === 'rock'){ color = new THREE.Color().setHSL(.64, rand(.12,.2), rand(.8,.88)); mat = M(color, {roughness:.9}); }
       else if (type === 'dense'){ color = new THREE.Color().setHSL(.66, rand(.18,.26), rand(.55,.62)); mat = M(color, {roughness:.8, metalness:.15}); }
       else { color = new THREE.Color(0x7fd8ff); mat = M(color, {emissive:0x1d8cff, emissiveIntensity:.9, roughness:.3, metalness:.2}); }
       const m = new THREE.Mesh(v.g, mat);
       const e = new THREE.LineSegments(v.e, edgeMat); m.add(e);
-      m.position.set(MC.x + px + rand(-.3,.3), MC.y + y + rand(-.2,.2), MC.z + pz + rand(-.3,.3));
-      m.rotation.set(rand(0,6), rand(0,6), rand(0,6));
-      const sc = rand(.92, 1.1); m.scale.setScalar(sc);
+      m.position.set(MC.x + px + sr(-.3,.3), MC.y + y + sr(-.2,.2), MC.z + pz + sr(-.3,.3));
+      m.rotation.set(sr(0,6), sr(0,6), sr(0,6));
+      const sc = sr(.92, 1.1); m.scale.setScalar(sc);
       m.castShadow = !TOUCH; m.receiveShadow = true;
       const o = ORE[type];
-      m.userData = {type, hp:o.hp*(1+ (chunkNo-1)*.6), maxHp:o.hp*(1+(chunkNo-1)*.6), base:m.position.clone(), shake:0, color:color.clone(), edge:e, r:SP*.55*sc};
+      m.userData = {type, hp:o.hp*(1+ (chunkNo-1)*.6), maxHp:o.hp*(1+(chunkNo-1)*.6), base:m.position.clone(), shake:0, color:color.clone(), edge:e, r:SP*.55*sc, id:nid};
+      idMap.set(nid++, m);
       pieces.push(m); scene.add(m);
     }
   }
@@ -755,8 +774,9 @@ function refine(){
   sfx.cash(); toast(`Melted into ✦ ${fmt(earned)}`);
   updateHUD();
 }
-function damage(pc, amount, point, quiet){
+function damage(pc, amount, point, quiet, remote){
   const u = pc.userData;
+  if (!remote) net.send({t:'d', id:u.id, a:amount, c:chunkNo});
   u.hp -= amount; u.shake = .14;
   u.edge.material = edgeHot; u.flash = .08;
   const k = Math.max(0, u.hp/u.maxHp);
@@ -766,7 +786,7 @@ function damage(pc, amount, point, quiet){
 }
 function breakPiece(pc){
   const i = pieces.indexOf(pc); if (i < 0) return;
-  pieces.splice(i, 1); scene.remove(pc);
+  pieces.splice(i, 1); scene.remove(pc); goneIds.add(pc.userData.id);
   if (hovered === pc) hovered = null;
   removed++;
   burst(pc.position, 34, pc.userData.type === 'crystal' ? 0x5fd0ff : 0xffd27a, 5, .9);
@@ -933,6 +953,7 @@ function update(dt, t){
   updDrops(dt, t);
   updMeteors(dt);
   updParticles(dt);
+  updNet(dt);
 }
 let swingT = 0, hitDone = false;
 function swingAngle(t){
@@ -997,6 +1018,96 @@ if (TOUCH){
   $('goTxt').textContent = 'Πάτα για να παίξεις';
 }
 
+
+// ---------------- multiplayer (PeerJS, host relays) ----------------
+const avatars = new Map();
+function makeAvatar(){
+  const g = new THREE.Group();
+  const suit = M(0xeef0fa), visor = M(0xf3b64e, {metalness:.8, roughness:.2, emissive:0x5a3a08});
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(.45, .8, 4, 10), suit); body.position.y = -.95;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.38, 14, 10), suit); head.position.y = -.05;
+  const vz = new THREE.Mesh(new THREE.SphereGeometry(.3, 14, 10, 0, Math.PI*2, 0, Math.PI/2), visor); vz.rotation.x = Math.PI/2; vz.position.set(0, -.05, -.16);
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(.6,.7,.3), M(0x5d6690)); pack.position.set(0, -.8, .4);
+  const tool = new THREE.Mesh(new THREE.BoxGeometry(.08,.7,.08), M(0x7a5233)); tool.position.set(.55, -.8, -.2);
+  g.add(body, head, vz, pack, tool);
+  shadowAll(g);
+  const lb = label('FRIEND', '#8fe9ff', 2.6); lb.position.y = .9; g.add(lb);
+  scene.add(g); return g;
+}
+const net = {
+  peer:null, conns:[], host:false, myId:null,
+  send(m, except){ m.from = m.from || this.myId; for (const c of this.conns) if (c !== except && c.open) try { c.send(m); } catch(e){} },
+  status(){ const n = 1 + avatars.size; $('net').style.display = this.conns.length || this.host ? 'block' : 'none'; $('net').textContent = `👥 ${n} player${n>1?'s':''}`; },
+  setup(c){
+    c.on('open', () => {
+      this.conns.push(c); this.status();
+      if (this.host) c.send({t:'state', chunk:chunkNo, gone:[...goneIds], from:this.myId});
+      toast(this.host ? '👋 Your friend joined!' : '👋 Connected to your friend!');
+    });
+    c.on('data', d => this.recv(d, c));
+    const bye = () => { this.conns = this.conns.filter(x => x !== c); const a = avatars.get(c.peer); if (a){ scene.remove(a.g); avatars.delete(c.peer); } this.status(); };
+    c.on('close', bye); c.on('error', bye);
+  },
+  recv(d, c){
+    if (this.host) this.send(d, c); // relay to others
+    if (d.t === 'p'){
+      let a = avatars.get(d.from); if (!a){ a = {g:makeAvatar()}; avatars.set(d.from, a); a.g.position.set(d.x, d.y, d.z); this.status(); }
+      a.tx = d.x; a.ty = d.y; a.tz = d.z; a.yaw = d.yaw;
+    } else if (d.t === 'd'){
+      if (d.c !== chunkNo) return;
+      const pc = idMap.get(d.id); if (pc && pieces.includes(pc)) damage(pc, d.a, pc.position, false, true);
+    } else if (d.t === 'state'){
+      chunkNo = d.chunk; buildChunk();
+      for (const id of d.gone){ const pc = idMap.get(id); if (pc){ pieces.splice(pieces.indexOf(pc), 1); scene.remove(pc); goneIds.add(id); removed++; } }
+      updateHUD();
+    }
+  },
+  host_(){
+    const code = Math.random().toString(36).slice(2, 8);
+    this.host = true;
+    this.peer = new Peer('eatmoon-' + code);
+    this.peer.on('open', id => { this.myId = id; this.status(); showInvite(code); });
+    this.peer.on('connection', c => this.setup(c));
+    this.peer.on('error', e => { $('invTxt').textContent = 'Δεν έγινε σύνδεση (' + e.type + '). Ξαναδοκίμασε.'; });
+  },
+  join(code){
+    this.peer = new Peer();
+    this.peer.on('open', id => { this.myId = id; const c = this.peer.connect('eatmoon-' + code, {reliable:true}); this.setup(c); });
+    this.peer.on('error', e => { toast(e.type === 'peer-unavailable' ? 'Ο φίλος σου δεν είναι online — παίζεις μόνος σου' : 'Πρόβλημα σύνδεσης: ' + e.type); });
+  },
+};
+function inviteUrl(code){ return location.origin + location.pathname + '#' + code; }
+function showInvite(code){
+  const url = inviteUrl(code);
+  $('invite').hidden = false; $('mpBtn').hidden = true; $('invLink').value = url;
+  $('waBtn').href = 'https://wa.me/?text=' + encodeURIComponent('Έλα να φάμε το Φεγγάρι μαζί 🌕 ' + url);
+}
+['mp','invite','invLink','copyBtn','waBtn','mpBtn'].forEach(id => $(id).addEventListener('click', e => e.stopPropagation()));
+$('mpBtn').addEventListener('click', () => { if (!window.Peer){ toast('Το multiplayer δεν φόρτωσε'); return; } $('mpBtn').textContent = 'Περίμενε…'; net.host_(); });
+$('copyBtn').addEventListener('click', () => {
+  const v = $('invLink').value;
+  (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => { $('copyBtn').textContent = 'Αντιγράφηκε ✓'; })
+    .catch(() => { $('invLink').select(); document.execCommand('copy'); $('copyBtn').textContent = 'Αντιγράφηκε ✓'; });
+});
+const joinCode = location.hash.replace('#', '').trim();
+if (joinCode && window.Peer){
+  net.join(joinCode);
+  $('mp').style.display = 'none';
+  $('overlay').querySelector('p').innerHTML = 'Μπαίνεις στον κόσμο του φίλου σου 👥<br>Σπάστε μαζί τον βράχο του Φεγγαριού!';
+}
+let netT = 0;
+function updNet(dt){
+  netT -= dt;
+  if (netT <= 0 && net.conns.length){ netT = .1; net.send({t:'p', x:+player.x.toFixed(2), y:+player.y.toFixed(2), z:+player.z.toFixed(2), yaw:+yaw.toFixed(2)}); }
+  for (const a of avatars.values()){
+    if (a.tx === undefined) continue;
+    a.g.position.x += (a.tx - a.g.position.x)*Math.min(1, dt*10);
+    a.g.position.y += (a.ty - a.g.position.y)*Math.min(1, dt*10);
+    a.g.position.z += (a.tz - a.g.position.z)*Math.min(1, dt*10);
+    a.g.rotation.y = a.yaw;
+  }
+}
+
 // ---------------- start ----------------
 buildTool('spoon');
 document.fonts.ready.then(() => {});
@@ -1010,7 +1121,7 @@ function loop(){
   requestAnimationFrame(loop);
 }
 loop();
-
+window.__game = {S, pieces, player, breakPiece, refine, updateHUD, openBench};
 </script>
 </body>
 </html>
