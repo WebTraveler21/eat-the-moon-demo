@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Love Catch</title>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
+<style>
+  :root{--pink:#ff6fa5;--blue:#6fb8ff;--ink:#3a2240;--cream:#fff6fa}
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;background:#ffd6e6;font-family:"Baloo 2",system-ui,sans-serif;color:var(--ink);touch-action:none;user-select:none;-webkit-user-select:none}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  .hud{position:fixed;left:0;right:0;top:calc(10px + env(safe-area-inset-top,0px));display:flex;justify-content:center;pointer-events:none;z-index:3}
+  .score{background:rgba(255,255,255,.85);border-radius:999px;padding:6px 20px;font-size:24px;font-weight:800;box-shadow:0 4px 0 rgba(58,34,64,.15);display:flex;gap:10px;align-items:center}
+  .score small{font-size:15px;font-weight:600;opacity:.7}
+  #who{position:fixed;left:calc(12px + env(safe-area-inset-left,0px));top:calc(62px + env(safe-area-inset-top,0px));font-size:15px;font-weight:600;background:rgba(255,255,255,.7);border-radius:12px;padding:4px 10px;z-index:3;pointer-events:none}
+  #kiss{position:fixed;right:calc(16px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));width:72px;height:72px;border-radius:50%;border:0;background:#fff;font-size:36px;box-shadow:0 5px 0 rgba(58,34,64,.2);z-index:4;display:none}
+  #kiss:active{transform:translateY(3px);box-shadow:0 2px 0 rgba(58,34,64,.2)}
+  #msg{position:fixed;left:0;right:0;top:36%;text-align:center;font-size:30px;font-weight:800;color:#fff;text-shadow:0 3px 0 var(--pink),0 0 20px rgba(255,111,165,.6);opacity:0;transition:opacity .4s;pointer-events:none;z-index:3;padding:0 20px}
+  #menu{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:linear-gradient(180deg,#ffd6e6,#ffeaf2 60%,#e6f1ff);padding:20px}
+  #menu .box{text-align:center;max-width:420px;width:100%;display:flex;flex-direction:column;gap:14px;align-items:center}
+  #menu h1{font-size:56px;line-height:1;color:var(--pink);text-shadow:0 4px 0 #fff,0 7px 0 rgba(255,111,165,.25)}
+  #menu p{font-size:18px;opacity:.85}
+  .btn{font:inherit;font-weight:800;font-size:20px;border:0;border-radius:18px;padding:14px 22px;width:100%;cursor:pointer;box-shadow:0 5px 0 rgba(58,34,64,.18);color:#fff;text-decoration:none;display:block}
+  .btn:active{transform:translateY(3px);box-shadow:0 2px 0 rgba(58,34,64,.18)}
+  .b1{background:var(--pink)} .b2{background:#fff;color:var(--ink)} .wa{background:#25d366}
+  #invite{display:none;flex-direction:column;gap:10px;width:100%}
+  #link{font:inherit;font-size:14px;width:100%;padding:10px;border-radius:12px;border:2px solid var(--pink);text-align:center;background:#fff;color:var(--ink)}
+  .blobs{font-size:60px;letter-spacing:-6px}
+  #status{font-size:16px;font-weight:600;min-height:22px}
+</style>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><div class="score">💗 <span id="score">0</span> <small id="lvl">Level 1</small></div></div>
+<div id="who">🩷 μόνος σου</div>
+<div id="msg"></div>
+<button id="kiss" aria-label="Στείλε φιλάκι">💋</button>
+
+<div id="menu"><div class="box">
+  <div class="blobs">🩷💙</div>
+  <h1>Love Catch</h1>
+  <p id="intro">Πιάστε μαζί τις καρδιές που πέφτουν.<br>Όσο πιο κοντά είστε, τόσο περισσότερες καρδιές παίρνετε. 💞<br>Πρόσεχε τα σταγονάκια της βροχής!</p>
+  <button class="btn b1" id="host">💌 Κάλεσε την κοπέλα σου</button>
+  <div id="invite">
+    <p>Στείλε της αυτόν τον σύνδεσμο:</p>
+    <input id="link" readonly>
+    <a class="btn wa" id="wa" target="_blank" rel="noopener">Στείλ' το στο WhatsApp</a>
+    <button class="btn b2" id="copy">Αντιγραφή συνδέσμου</button>
+    <button class="btn b1" id="go">Ξεκίνα να παίζεις ▶</button>
+  </div>
+  <button class="btn b2" id="solo">Παίξε μόνος σου</button>
+  <div id="status"></div>
+</div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('c'), cx = cv.getContext('2d');
+let W, H, DPR;
+function resize(){ DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight; cv.width = W*DPR; cv.height = H*DPR; cx.setTransform(DPR,0,0,DPR,0,0); }
+resize(); addEventListener('resize', resize);
+
+// ---------- sound ----------
+let ac = null;
+function beep(f, d=.1, type='sine', v=.08, slide=1, delay=0){
+  if (!ac) return;
+  const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f*slide, t+d);
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t+d);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t+d+.02);
+}
+const sfx = {
+  catch(){ beep(880, .09, 'sine', .08, 1.5); },
+  gold(){ [784, 988, 1319].forEach((f,i) => beep(f, .12, 'triangle', .07, 1, i*.06)); },
+  rain(){ beep(300, .25, 'sine', .08, .5); },
+  kiss(){ beep(600, .08, 'sine', .1, 2); beep(900, .12, 'sine', .08, 1.3, .1); },
+  level(){ [523, 659, 784, 1047, 1319].forEach((f,i) => beep(f, .18, 'triangle', .07, 1, i*.08)); },
+};
+
+// ---------- state ----------
+const me = {x:.35, tx:.35, sad:0, blush:0, bounce:0, color:'#ff6fa5', dark:'#e04f88'};
+const mate = {x:.65, tx:.65, sad:0, blush:0, bounce:0, color:'#6fb8ff', dark:'#4b93dd', here:false};
+let score = 0, level = 1, items = [], fx = [], nextId = 1, spawnT = 0, playing = false, combo = 0;
+const LEVEL_AT = [0, 30, 80, 150, 250, 400, 600];
+const LEVEL_MSG = ['', '', 'Τέλεια ομάδα! 💞', 'Ηλιοβασίλεμα για τους δυο σας 🌅', 'Αστέρια μόνο για εσάς ✨', 'Ασταμάτητοι! 💖', 'Το πιο γλυκό ζευγάρι 👑'];
+const SKIES = [
+  ['#ffd6e6', '#ffeef5'], ['#bfe3ff', '#ffe6f0'], ['#ffd1a8', '#ffb3c7'], ['#ff9aa8', '#ffcf9a'], ['#2a2457', '#7a4a8f'], ['#141235', '#4a2a6a'], ['#0d0b26', '#5a2a5a'],
+];
+const clouds = Array.from({length:5}, (_, i) => ({x:Math.random(), y:.08 + Math.random()*.3, s:.6 + Math.random()*.8, v:.01 + Math.random()*.015}));
+const stars = Array.from({length:70}, () => ({x:Math.random(), y:Math.random()*.6, p:Math.random()*6}));
+
+// ---------- network (PeerJS) ----------
+const net = {peer:null, conn:null, role:'solo', myId:null};
+function send(m){ if (net.conn && net.conn.open) try { net.conn.send(m); } catch(e){} }
+function hookConn(c){
+  net.conn = c;
+  c.on('open', () => {
+    mate.here = true; setWho();
+    say(net.role === 'host' ? 'Ήρθε! 💕' : 'Μπήκες στο παιχνίδι! 💕');
+    if (net.role === 'host') send({t:'sync', score, level});
+    $('kiss').style.display = 'block';
+    if (net.role === 'guest' && !playing) $('status').textContent = 'Συνδέθηκες! Πάτα «Ξεκίνα» 💕';
+  });
+  c.on('data', onData);
+  c.on('close', () => { mate.here = false; setWho(); say('Ο/Η σύντροφός σου βγήκε 😢'); $('kiss').style.display = 'none'; });
+}
+function onData(d){
+  if (d.t === 'p'){ mate.tx = d.x; }
+  else if (d.t === 's'){ items.push({id:d.id, x:d.x, y:-.05, v:d.v, k:d.k, wob:Math.random()*6}); }
+  else if (d.t === 'c'){
+    const i = items.findIndex(o => o.id === d.id);
+    if (i >= 0){ const o = items[i]; items.splice(i, 1); gain(o, mate, true); }
+  }
+  else if (d.t === 'r'){ mate.sad = 1; }
+  else if (d.t === 'kiss'){ flyKiss(mate, me); }
+  else if (d.t === 'sync'){ score = d.score; level = d.level; updHud(); }
+}
+function setWho(){
+  $('who').textContent = mate.here ? (net.role === 'host' ? '🩷 εσύ · 💙 εκείνη' : '💙 εσύ · 🩷 εκείνος') : '🩷 περιμένεις τον/την σύντροφό σου…';
+  if (net.role === 'solo') $('who').textContent = '🩷 μόνος σου';
+}
+function makeHost(){
+  if (!window.Peer){ $('status').textContent = 'Δεν φόρτωσε η σύνδεση. Δοκίμασε ξανά.'; return; }
+  $('host').textContent = 'Περίμενε λίγο…';
+  const code = Math.random().toString(36).slice(2, 8);
+  net.role = 'host';
+  net.peer = new Peer('lovecatch-' + code);
+  net.peer.on('open', () => {
+    const url = location.origin + location.pathname + '#' + code;
+    $('link').value = url;
+    $('wa').href = 'https://wa.me/?text=' + encodeURIComponent('Έλα να παίξουμε μαζί 💕 ' + url);
+    $('host').style.display = 'none'; $('solo').style.display = 'none';
+    $('invite').style.display = 'flex';
+    $('status').textContent = 'Περιμένουμε να μπει… (μπορείς να ξεκινήσεις ήδη)';
+  });
+  net.peer.on('connection', c => { if (net.conn && net.conn.open) { c.close(); return; } hookConn(c); $('status').textContent = 'Μπήκε! 💕'; });
+  net.peer.on('error', e => { $('status').textContent = 'Πρόβλημα σύνδεσης (' + e.type + '). Δοκίμασε ξανά.'; $('host').textContent = '💌 Κάλεσε την κοπέλα σου'; });
+}
+function joinGame(code){
+  net.role = 'guest';
+  me.x = me.tx = .65; mate.x = mate.tx = .35;
+  [me.color, me.dark, mate.color, mate.dark] = ['#6fb8ff', '#4b93dd', '#ff6fa5', '#e04f88'];
+  $('host').style.display = 'none'; $('solo').style.display = 'none';
+  $('intro').innerHTML = 'Σε κάλεσαν να παίξετε μαζί! 💕<br>Πιάστε τις καρδιές που πέφτουν, όσο πιο κοντά τόσο καλύτερα.';
+  $('invite').style.display = 'flex';
+  ['link','wa','copy'].forEach(id => $(id).style.display = 'none');
+  $('invite').querySelector('p').style.display = 'none';
+  $('status').textContent = 'Συνδέεσαι…';
+  if (!window.Peer){ $('status').textContent = 'Δεν φόρτωσε η σύνδεση. Ξαναάνοιξε τον σύνδεσμο.'; return; }
+  net.peer = new Peer();
+  net.peer.on('open', () => hookConn(net.peer.connect('lovecatch-' + code, {reliable:true})));
+  net.peer.on('error', e => { $('status').textContent = e.type === 'peer-unavailable' ? 'Το παιχνίδι έκλεισε. Ζήτα καινούργιο σύνδεσμο 💌' : 'Πρόβλημα σύνδεσης (' + e.type + ')'; });
+}
+
+// ---------- menu ----------
+function start(){
+  if (!ac) try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){}
+  $('menu').style.display = 'none'; playing = true; setWho();
+}
+$('host').onclick = makeHost;
+$('solo').onclick = () => { net.role = 'solo'; start(); };
+$('go').onclick = start;
+$('copy').onclick = () => {
+  const v = $('link').value;
+  (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => $('copy').textContent = 'Αντιγράφηκε ✓')
+    .catch(() => { $('link').select(); document.execCommand('copy'); $('copy').textContent = 'Αντιγράφηκε ✓'; });
+};
+$('kiss').onclick = () => { send({t:'kiss'}); flyKiss(me, mate); };
+const code = location.hash.replace('#', '').trim();
+if (code) joinGame(code);
+
+// ---------- input ----------
+let dragging = false;
+function pointTo(clientX){ me.tx = Math.max(.06, Math.min(.94, clientX / W)); }
+cv.addEventListener('pointerdown', e => { dragging = true; pointTo(e.clientX); });
+addEventListener('pointermove', e => { if (dragging || e.pointerType === 'mouse') pointTo(e.clientX); });
+addEventListener('pointerup', () => dragging = false);
+const keys = {};
+addEventListener('keydown', e => keys[e.key] = true);
+addEventListener('keyup', e => keys[e.key] = false);
+
+// ---------- gameplay ----------
+const groundY = () => H*.8;
+const R = () => Math.min(W, H)*.065 + 14;
+function spawn(){
+  const r = Math.random();
+  const k = r < .08 ? 'gold' : r < .22 + Math.min(.15, level*.02) ? 'rain' : 'heart';
+  const o = {id:(net.role === 'guest' ? 'g' : 'h') + nextId++, x:.06 + Math.random()*.88, y:-.05, v:.16 + Math.random()*.08 + level*.02, k, wob:Math.random()*6};
+  items.push(o);
+  send({t:'s', id:o.id, x:o.x, v:o.v, k:o.k});
+}
+function together(){ return mate.here && Math.abs(me.x - mate.x) < .2; }
+function gain(o, who, remote){
+  if (o.k === 'rain'){ who.sad = 1; if (!remote){ combo = 0; sfx.rain(); } return; }
+  let pts = o.k === 'gold' ? 5 : 1;
+  if (together()) pts *= 2;
+  score += pts;
+  if (!remote){ o.k === 'gold' ? sfx.gold() : sfx.catch(); combo++; }
+  who.bounce = 1;
+  const px = who.x*W, py = groundY() - R()*1.4;
+  for (let i=0;i<(o.k === 'gold' ? 14 : 6);i++) fx.push({x:px, y:py, vx:(Math.random()-.5)*160, vy:-80 - Math.random()*120, life:1, ch:o.k === 'gold' ? '✨' : '♥', col:o.k === 'gold' ? '#ffc93c' : '#ff6fa5'});
+  fx.push({x:px, y:py - 20, vx:0, vy:-60, life:1.2, ch:'+' + pts, col:'#fff', big:true});
+  checkLevel(); updHud();
+}
+function checkLevel(){
+  while (level < LEVEL_AT.length - 1 && score >= LEVEL_AT[level]){
+    level++;
+    sfx.level();
+    say(LEVEL_MSG[level] || 'Level ' + level + '! 💖');
+  }
+}
+function updHud(){ $('score').textContent = score; $('lvl').textContent = 'Level ' + level; }
+let msgT = 0;
+function say(t){ $('msg').textContent = t; $('msg').style.opacity = 1; msgT = 2.6; }
+function flyKiss(from, to){
+  sfx.kiss();
+  fx.push({x:from.x*W, y:groundY() - R()*2, tx:to, life:1.4, ch:'💋', kiss:true, t:0, fx0:from.x*W});
+  if (to === me || to === mate) setTimeout(() => { to.blush = 2; }, 900);
+}
+
+// ---------- drawing ----------
+function lerpColor(a, b, t){
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const r = (pa>>16) + ((pb>>16) - (pa>>16))*t, g = ((pa>>8)&255) + (((pb>>8)&255) - ((pa>>8)&255))*t, bl = (pa&255) + ((pb&255) - (pa&255))*t;
+  return `rgb(${r|0},${g|0},${bl|0})`;
+}
+let skyT = 0;
+function drawSky(t, dt){
+  const target = Math.min(level - 1, SKIES.length - 1);
+  skyT += (target - skyT)*Math.min(1, dt*.8);
+  const i = Math.floor(skyT), f = skyT - i, a = SKIES[i], b = SKIES[Math.min(i+1, SKIES.length-1)];
+  const g = cx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, lerpColor(a[0], b[0], f)); g.addColorStop(1, lerpColor(a[1], b[1], f));
+  cx.fillStyle = g; cx.fillRect(0, 0, W, H);
+  const night = Math.max(0, Math.min(1, skyT - 3));
+  if (night > 0){
+    for (const s of stars){ cx.globalAlpha = night*(.5 + .5*Math.sin(t*2 + s.p)); cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(s.x*W, s.y*H, 1.6, 0, 7); cx.fill(); }
+    cx.globalAlpha = night; cx.fillStyle = '#fff6d6'; cx.beginPath(); cx.arc(W*.8, H*.14, 28, 0, 7); cx.fill();
+    cx.globalAlpha = 1;
+  }
+  for (const c of clouds){
+    c.x += c.v*dt; if (c.x > 1.2) c.x = -.2;
+    const x = c.x*W, y = c.y*H, s = c.s*Math.min(W, H)*.08;
+    cx.fillStyle = `rgba(255,255,255,${.85 - night*.6})`;
+    cx.beginPath(); cx.arc(x, y, s, 0, 7); cx.arc(x + s, y + s*.2, s*.8, 0, 7); cx.arc(x - s, y + s*.25, s*.7, 0, 7); cx.fill();
+  }
+}
+function drawGround(t){
+  const gy = groundY();
+  cx.fillStyle = '#9be3a0';
+  cx.beginPath(); cx.moveTo(0, H);
+  for (let x=0;x<=W;x+=10) cx.lineTo(x, gy + Math.sin(x*.012 + 1)*10 + 8);
+  cx.lineTo(W, H); cx.fill();
+  cx.fillStyle = '#7fd08a';
+  cx.beginPath(); cx.moveTo(0, H);
+  for (let x=0;x<=W;x+=10) cx.lineTo(x, gy + 30 + Math.sin(x*.02)*8);
+  cx.lineTo(W, H); cx.fill();
+  // little flowers
+  for (let i=0;i<14;i++){
+    const x = (i + .5)/14*W, y = gy + 40 + (i%3)*14;
+    cx.fillStyle = ['#ff8fb8','#fff','#ffd36b'][i%3];
+    for (let k=0;k<5;k++){ const a = k/5*Math.PI*2 + t*.3; cx.beginPath(); cx.arc(x + Math.cos(a)*5, y + Math.sin(a)*5, 4, 0, 7); cx.fill(); }
+    cx.fillStyle = '#ffcf4a'; cx.beginPath(); cx.arc(x, y, 3.5, 0, 7); cx.fill();
+  }
+}
+function heartPath(x, y, s){
+  cx.beginPath();
+  cx.moveTo(x, y + s*.35);
+  cx.bezierCurveTo(x - s*1.1, y - s*.35, x - s*.45, y - s*1.05, x, y - s*.45);
+  cx.bezierCurveTo(x + s*.45, y - s*1.05, x + s*1.1, y - s*.35, x, y + s*.35);
+  cx.closePath();
+}
+function drawItem(o, t){
+  const x = (o.x + Math.sin(t*2 + o.wob)*.01)*W, y = o.y*H, s = Math.min(W, H)*.045 + 6;
+  if (o.k === 'rain'){
+    cx.fillStyle = '#8fb3d9';
+    cx.beginPath(); cx.moveTo(x, y - s); cx.quadraticCurveTo(x + s*.75, y + s*.2, x, y + s*.6); cx.quadraticCurveTo(x - s*.75, y + s*.2, x, y - s); cx.fill();
+    cx.fillStyle = 'rgba(255,255,255,.7)'; cx.beginPath(); cx.arc(x - s*.2, y, s*.12, 0, 7); cx.fill();
+    return;
+  }
+  const gold = o.k === 'gold';
+  if (gold){ cx.shadowColor = '#ffd84a'; cx.shadowBlur = 18; }
+  cx.fillStyle = gold ? '#ffc93c' : '#ff4f8b';
+  heartPath(x, y, s*(gold ? 1.15 : 1)); cx.fill();
+  cx.shadowBlur = 0;
+  cx.fillStyle = 'rgba(255,255,255,.6)'; cx.beginPath(); cx.arc(x - s*.35, y - s*.4, s*.15, 0, 7); cx.fill();
+}
+function drawBlob(b, t, label){
+  const r = R(), x = b.x*W, gy = groundY();
+  const bounce = Math.sin(b.bounce*Math.PI)*r*.35;
+  const idle = Math.sin(t*3 + (b === me ? 0 : 1.5))*3;
+  const sq = 1 + Math.sin(b.bounce*Math.PI)*.12;
+  const y = gy - r*.9 - bounce + idle;
+  // shadow
+  cx.fillStyle = 'rgba(58,34,64,.15)'; cx.beginPath(); cx.ellipse(x, gy + 6, r*.9, r*.22, 0, 0, 7); cx.fill();
+  // body
+  cx.fillStyle = b.color;
+  cx.beginPath(); cx.ellipse(x, y, r/sq, r*sq, 0, 0, 7); cx.fill();
+  cx.fillStyle = 'rgba(255,255,255,.35)'; cx.beginPath(); cx.ellipse(x - r*.35, y - r*.4, r*.22, r*.14, -.5, 0, 7); cx.fill();
+  // antenna heart
+  cx.strokeStyle = b.dark; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(x, y - r*sq); cx.quadraticCurveTo(x + 8, y - r*sq - 14, x + 4, y - r*sq - 22); cx.stroke();
+  cx.fillStyle = b.dark; heartPath(x + 4, y - r*sq - 24, 8); cx.fill();
+  // eyes (look at partner)
+  const other = b === me ? mate : me, look = mate.here ? Math.sign(other.x - b.x)*r*.08 : 0;
+  const blink = (Math.sin(t*1.3 + (b === me ? 0 : 2)) > .985);
+  for (const s of [-1, 1]){
+    const ex = x + s*r*.32 + look, ey = y - r*.1;
+    if (b.sad > 0){ cx.strokeStyle = '#3a2240'; cx.lineWidth = 3; cx.beginPath(); cx.arc(ex, ey + 4, r*.1, Math.PI*1.15, Math.PI*1.85); cx.stroke(); }
+    else if (blink){ cx.strokeStyle = '#3a2240'; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(ex - r*.1, ey); cx.lineTo(ex + r*.1, ey); cx.stroke(); }
+    else { cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(ex, ey, r*.17, 0, 7); cx.fill(); cx.fillStyle = '#3a2240'; cx.beginPath(); cx.arc(ex + look*.6, ey + 1, r*.1, 0, 7); cx.fill(); cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(ex + look*.6 - 2, ey - 3, r*.035, 0, 7); cx.fill(); }
+  }
+  // cheeks
+  cx.fillStyle = `rgba(255,90,140,${.35 + Math.min(1, b.blush)*.5})`;
+  for (const s of [-1, 1]){ cx.beginPath(); cx.ellipse(x + s*r*.55, y + r*.18, r*(.13 + Math.min(1, b.blush)*.06), r*.08, 0, 0, 7); cx.fill(); }
+  // mouth
+  cx.strokeStyle = '#3a2240'; cx.lineWidth = 3; cx.beginPath();
+  if (b.sad > 0) cx.arc(x, y + r*.38, r*.13, Math.PI*1.1, Math.PI*1.9);
+  else cx.arc(x, y + r*.18, r*.13, Math.PI*.1, Math.PI*.9);
+  cx.stroke();
+  if (b.sad > 0){ cx.fillStyle = '#8fb3d9'; cx.beginPath(); cx.arc(x + r*.5, y - r*.6 + (1 - b.sad)*20, 5, 0, 7); cx.fill(); }
+  if (label){ cx.fillStyle = 'rgba(58,34,64,.75)'; cx.font = '700 14px "Baloo 2", sans-serif'; cx.textAlign = 'center'; cx.fillText(label, x, gy + 28); }
+}
+function drawTogether(t){
+  if (!together()) return;
+  const x1 = me.x*W, x2 = mate.x*W, y = groundY() - R()*2.2;
+  const mx = (x1 + x2)/2;
+  cx.fillStyle = '#ff4f8b'; heartPath(mx, y - 10 + Math.sin(t*4)*4, 14 + Math.sin(t*6)*2); cx.fill();
+  cx.fillStyle = 'rgba(58,34,64,.8)'; cx.font = '800 15px "Baloo 2", sans-serif'; cx.textAlign = 'center';
+  cx.fillText('μαζί ×2', mx, y + 22);
+}
+
+// ---------- loop ----------
+let last = performance.now(), sendT = 0;
+function frame(now){
+  const dt = Math.min(.05, (now - last)/1000), t = now/1000; last = now;
+  if (playing){
+    if (keys.ArrowLeft || keys.a) me.tx = Math.max(.06, me.tx - dt*.7);
+    if (keys.ArrowRight || keys.d) me.tx = Math.min(.94, me.tx + dt*.7);
+    me.x += (me.tx - me.x)*Math.min(1, dt*9);
+    if (net.role !== 'guest' || !mate.here){
+      spawnT -= dt;
+      if (spawnT <= 0){ spawn(); spawnT = Math.max(.35, .9 - level*.07); }
+    }
+    sendT -= dt;
+    if (sendT <= 0 && mate.here){ send({t:'p', x:+me.x.toFixed(3)}); sendT = .06; }
+  }
+  mate.x += (mate.tx - mate.x)*Math.min(1, dt*10);
+  for (const b of [me, mate]){ b.sad = Math.max(0, b.sad - dt*.8); b.blush = Math.max(0, b.blush - dt*.5); b.bounce = Math.max(0, b.bounce - dt*3.5); }
+  // items
+  const r = R(), gy = groundY();
+  for (let i=items.length-1;i>=0;i--){
+    const o = items[i]; o.y += o.v*dt;
+    const px = o.x*W, py = o.y*H;
+    if (playing && Math.abs(px - me.x*W) < r*1.05 && py > gy - r*2 && py < gy){
+      items.splice(i, 1);
+      send(o.k === 'rain' ? {t:'r'} : {t:'c', id:o.id});
+      if (o.k === 'rain') send({t:'c', id:o.id});
+      gain(o, me, false);
+      continue;
+    }
+    if (o.y > 1.05) items.splice(i, 1);
+  }
+  // draw
+  drawSky(t, dt); drawGround(t);
+  for (const o of items) drawItem(o, t);
+  if (mate.here) drawBlob(mate, t, net.role === 'host' ? 'εκείνη' : 'εκείνος');
+  drawBlob(me, t, mate.here ? 'εσύ' : '');
+  drawTogether(t);
+  // fx
+  for (let i=fx.length-1;i>=0;i--){
+    const f = fx[i]; f.life -= dt;
+    if (f.life <= 0){ fx.splice(i, 1); continue; }
+    if (f.kiss){
+      f.t += dt/1.4; const tx = f.tx.x*W, k = Math.min(1, f.t);
+      const x = f.fx0 + (tx - f.fx0)*k, y = groundY() - R()*2 - Math.sin(k*Math.PI)*H*.25;
+      cx.font = '40px serif'; cx.textAlign = 'center'; cx.fillText('💋', x, y);
+      continue;
+    }
+    f.vy += 260*dt; f.x += f.vx*dt; f.y += f.vy*dt;
+    cx.globalAlpha = Math.min(1, f.life*1.5);
+    cx.fillStyle = f.col; cx.font = f.big ? '800 26px "Baloo 2", sans-serif' : '20px "Baloo 2", sans-serif'; cx.textAlign = 'center';
+    if (f.big){ cx.strokeStyle = '#ff4f8b'; cx.lineWidth = 4; cx.strokeText(f.ch, f.x, f.y); }
+    cx.fillText(f.ch, f.x, f.y);
+    cx.globalAlpha = 1;
+  }
+  if (msgT > 0 && (msgT -= dt) <= 0) $('msg').style.opacity = 0;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
